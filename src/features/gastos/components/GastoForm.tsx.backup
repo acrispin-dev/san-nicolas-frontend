@@ -1,0 +1,435 @@
+import React, { useState, u    const [formData, setFormData] = useState({
+        descripcion: initialData?.descripcion || '',
+        monto: initialData?.monto || 0,
+        fecha: initialData?.fecha ? initialData.fecha.split('T')[0] : new Date().toISOString().split('T')[0],
+        categoriaId: initialData?.categoriaId || undefined,
+        contenedorId: initialData?.contenedorId || undefined,
+        proveedorId: initialData?.proveedorId || undefined,
+        moneda: initialData?.moneda || 'PEN',
+        movimientos: initialData?.movimientos || [],
+    }); useMemo, useCallback } from 'react';
+import { Button } from '../../../components/ui';
+import { useGastoCatalogos } from '../hooks/useGastos';
+import { useProveedoresActivos } from '../../proveedores/hooks/useProveedores';
+import { 
+    CreateGastoForm, 
+    UpdateGastoForm, 
+    createGastoSchema, 
+    updateGastoSchema,
+    GastoEntity 
+} from '../types';
+
+interface GastoFormProps {
+    initialData?: GastoEntity;
+    onSubmit: (data: CreateGastoForm | UpdateGastoForm) => Promise<void>;
+    onCancel: () => void;
+    isLoading: boolean;
+    mode: 'create' | 'edit';
+}
+
+export const GastoForm = React.memo(function GastoForm({ initialData, onSubmit, onCancel, isLoading, mode }: GastoFormProps) {
+    const { categorias, contenedores, isLoadingCategorias, isLoadingContenedores } = useGastoCatalogos();
+    const proveedoresQuery = useProveedoresActivos();
+    // ⚡ Optimización: Memoizar datos de proveedores
+    const proveedores = useMemo(() => proveedoresQuery.data || [], [proveedoresQuery.data]);
+    
+    // Estado del formulario
+    const [formData, setFormData] = useState<CreateGastoForm | UpdateGastoForm>({
+        descripcion: initialData?.descripcion || '',
+        monto: initialData?.monto || 0,
+        fecha: initialData?.fecha ? initialData.fecha.split('T')[0] : new Date().toISOString().split('T')[0],
+        categoriaId: initialData?.categoriaId || undefined,
+        contenedorId: initialData?.contenedorId || undefined,
+        proveedorId: initialData?.proveedorId || undefined,
+        moneda: initialData?.moneda || 'PEN',
+    });
+
+    const [errors, setErrors] = useState<Record<string, string>>({});
+    const [touched, setTouched] = useState<Record<string, boolean>>({});
+
+    // 🎯 Optimización: Memoizar detección de PAGO_PROVEEDOR
+    const isPagoProveedor = useMemo(() => {
+        const categoria = categorias.find(cat => cat.id === formData.categoriaId);
+        return categoria?.nombre?.toLowerCase().includes('pago') && 
+               categoria?.nombre?.toLowerCase().includes('proveedor');
+    }, [categorias, formData.categoriaId]);
+
+    // ⚡ Optimización: Memoizar clases CSS del campo proveedor
+    const proveedorFieldClasses = useMemo(() => {
+        if (errors.proveedorId && touched.proveedorId) {
+            return 'border-red-500 dark:border-red-400';
+        }
+        if (isPagoProveedor) {
+            return 'border-orange-300 dark:border-orange-600 ring-1 ring-orange-200 dark:ring-orange-800';
+        }
+        return 'border-gray-300 dark:border-gray-600';
+    }, [errors.proveedorId, touched.proveedorId, isPagoProveedor]);
+
+    // 🔧 FIX: Inicializar datos una sola vez al montar el componente
+    useEffect(() => {
+        if (initialData && mode === 'edit') {
+            console.log('🔄 Inicializando formulario con datos:', initialData);
+            setFormData({
+                descripcion: initialData.descripcion || '',
+                monto: initialData.monto || 0,
+                fecha: initialData.fecha ? initialData.fecha.split('T')[0] : new Date().toISOString().split('T')[0],
+                categoriaId: initialData.categoriaId || undefined,
+                contenedorId: initialData.contenedorId || undefined,
+                proveedorId: initialData.proveedorId || undefined,
+                moneda: initialData.moneda || 'PEN',
+            });
+        }
+    }, []); // ✅ Array vacío - solo se ejecuta al montar
+
+    // ⚡ Optimización: Memoizar función de validación
+    const validateForm = useCallback(() => {
+        try {
+            const schema = mode === 'create' ? createGastoSchema : updateGastoSchema;
+            schema.parse(formData);
+            
+            // ✅ Validación especial: PAGO_PROVEEDOR requiere proveedorId
+            const newErrors: Record<string, string> = {};
+            
+            if (isPagoProveedor && !formData.proveedorId) {
+                newErrors.proveedorId = 'El proveedor es obligatorio para pagos a proveedor';
+            }
+            
+            setErrors(newErrors);
+            return Object.keys(newErrors).length === 0;
+        } catch (error: any) {
+            const newErrors: Record<string, string> = {};
+            error.errors?.forEach((err: any) => {
+                if (err.path) {
+                    newErrors[err.path[0]] = err.message;
+                }
+            });
+            
+            // ✅ Agregar validación de PAGO_PROVEEDOR también aquí
+            if (isPagoProveedor && !formData.proveedorId) {
+                newErrors.proveedorId = 'El proveedor es obligatorio para pagos a proveedor';
+            }
+            
+            setErrors(newErrors);
+            return false;
+        }
+    }, [mode, formData, isPagoProveedor]);
+
+    // ⚡ Optimización: Memoizar función de manejo de cambios
+    const handleInputChange = useCallback((field: string, value: any) => {
+        setFormData(prev => {
+            const newData = { ...prev, [field]: value };
+            
+            // 🎯 Lógica especial para cambio de categoría
+            if (field === 'categoriaId') {
+                const newCategoria = categorias.find(cat => cat.id === value);
+                const newIsPagoProveedor = newCategoria?.nombre?.toLowerCase().includes('pago') && 
+                                          newCategoria?.nombre?.toLowerCase().includes('proveedor');
+                
+                // Si ya no es pago a proveedor, limpiar proveedorId
+                if (!newIsPagoProveedor && prev.proveedorId) {
+                    console.log('🧹 Limpiando proveedorId - ya no es pago a proveedor');
+                    newData.proveedorId = undefined;
+                }
+            }
+            
+            return newData;
+        });
+        
+        setTouched(prev => ({
+            ...prev,
+            [field]: true
+        }));
+
+        // Limpiar error del campo cuando el usuario empiece a escribir
+        if (errors[field]) {
+            setErrors(prev => ({
+                ...prev,
+                [field]: ''
+            }));
+        }
+    }, [categorias, errors]);
+
+    // ⚡ Optimización: Memoizar función de envío
+    const handleSubmit = useCallback(async (e: React.FormEvent) => {
+        e.preventDefault();
+        
+        // Marcar todos los campos como tocados
+        const allFields = ['descripcion', 'monto', 'fecha', 'categoriaId', 'contenedorId'];
+        setTouched(allFields.reduce((acc, field) => ({ ...acc, [field]: true }), {}));
+
+        if (validateForm()) {
+            try {
+                // 🔄 Convertir formData para envío al backend
+                const submitData = {
+                    ...formData,
+                    // 🏷️ Convertir fecha al formato ISO LocalDateTime requerido por backend
+                    fecha: formData.fecha ? `${formData.fecha}T10:00:00` : undefined,
+                    // 💰 Asegurar que monto sea un número decimal válido
+                    monto: Number(Number(formData.monto).toFixed(2)),
+                    // 🏷️ Convertir contenedorId a contenedorCodigo
+                    contenedorCodigo: formData.contenedorId ? 
+                        contenedores.find(c => c.id === formData.contenedorId)?.codigo : undefined,
+                };
+                
+                // 🧹 Remover contenedorId del payload final
+                delete (submitData as any).contenedorId;
+                
+                console.log('📤 FormData original:', formData);
+                console.log('📦 SubmitData convertido:', submitData);
+                
+                await onSubmit(submitData as CreateGastoForm);
+            } catch (error) {
+                console.error('Error submitting form:', error);
+            }
+        }
+    }, [formData, contenedores, onSubmit, validateForm]);
+
+    const isLoadingCatalogos = isLoadingCategorias || isLoadingContenedores;
+    const buttonText = mode === 'create' ? 'Crear Gasto' : 'Actualizar Gasto';
+
+    return (
+        <div className="space-y-6">
+            {/* Header */}
+            <div className="border-b border-gray-200 dark:border-gray-700 pb-4">
+                <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                    {mode === 'create' ? 'Crear Gasto' : 'Editar Gasto'}
+                </h3>
+                <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                    {mode === 'create' 
+                        ? 'Complete los datos para registrar un nuevo gasto'
+                        : 'Modifique los datos del gasto seleccionado'
+                    }
+                </p>
+            </div>
+
+            {/* Loading state */}
+            {isLoadingCatalogos && (
+                <div className="flex items-center justify-center py-8">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+                    <span className="ml-2 text-sm text-gray-600 dark:text-gray-400">
+                        Cargando catálogos...
+                    </span>
+                </div>
+            )}
+
+            {/* Formulario */}
+            <form onSubmit={handleSubmit} className="space-y-4">
+                {/* Concepto */}
+                <div>
+                    <label htmlFor="descripcion" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Descripción *
+                    </label>
+                    <input
+                        type="text"
+                        id="descripcion"
+                        value={formData.descripcion || ''}
+                        onChange={(e) => handleInputChange('descripcion', e.target.value)}
+                        placeholder="Descripción del gasto..."
+                        className={`w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors ${
+                            errors.descripcion && touched.descripcion
+                                ? 'border-red-500 dark:border-red-400'
+                                : 'border-gray-300 dark:border-gray-600'
+                        }`}
+                        disabled={isLoading}
+                    />
+                    {errors.descripcion && touched.descripcion && (
+                        <p className="mt-1 text-sm text-red-600 dark:text-red-400">
+                            {errors.descripcion}
+                        </p>
+                    )}
+                </div>
+
+                {/* Monto */}
+                <div>
+                    <label htmlFor="monto" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Monto *
+                    </label>
+                    <div className="relative">
+                        <span className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-500 dark:text-gray-400">
+                            $
+                        </span>
+                        <input
+                            type="number"
+                            id="monto"
+                            value={formData.monto || ''}
+                            onChange={(e) => handleInputChange('monto', parseFloat(e.target.value) || 0)}
+                            step="0.01"
+                            min="0"
+                            placeholder="0.00"
+                            className={`w-full pl-8 pr-3 py-2 border rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors ${
+                                errors.monto && touched.monto
+                                    ? 'border-red-500 dark:border-red-400'
+                                    : 'border-gray-300 dark:border-gray-600'
+                            }`}
+                            disabled={isLoading}
+                        />
+                    </div>
+                    {errors.monto && touched.monto && (
+                        <p className="mt-1 text-sm text-red-600 dark:text-red-400">
+                            {errors.monto}
+                        </p>
+                    )}
+                </div>
+
+                {/* Fecha */}
+                <div>
+                    <label htmlFor="fecha" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Fecha *
+                    </label>
+                    <input
+                        type="date"
+                        id="fecha"
+                        value={formData.fecha || ''}
+                        onChange={(e) => handleInputChange('fecha', e.target.value)}
+                        className={`w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors ${
+                            errors.fecha && touched.fecha
+                                ? 'border-red-500 dark:border-red-400'
+                                : 'border-gray-300 dark:border-gray-600'
+                        }`}
+                        disabled={isLoading}
+                    />
+                    {errors.fecha && touched.fecha && (
+                        <p className="mt-1 text-sm text-red-600 dark:text-red-400">
+                            {errors.fecha}
+                        </p>
+                    )}
+                </div>
+
+                {/* Categoría */}
+                <div>
+                    <label htmlFor="categoriaId" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Categoría
+                    </label>
+                    <select
+                        id="categoriaId"
+                        value={formData.categoriaId || ''}
+                        onChange={(e) => handleInputChange('categoriaId', e.target.value ? parseInt(e.target.value) : undefined)}
+                        className={`w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors ${
+                            errors.categoriaId && touched.categoriaId
+                                ? 'border-red-500 dark:border-red-400'
+                                : 'border-gray-300 dark:border-gray-600'
+                        }`}
+                        disabled={isLoading || isLoadingCategorias}
+                    >
+                        <option value="">Seleccione una categoría...</option>
+                        {Array.isArray(categorias) && categorias.map((categoria) => (
+                            <option key={categoria.id} value={categoria.id}>
+                                {categoria.nombre}
+                            </option>
+                        ))}
+                    </select>
+                    {errors.categoriaId && touched.categoriaId && (
+                        <p className="mt-1 text-sm text-red-600 dark:text-red-400">
+                            {errors.categoriaId}
+                        </p>
+                    )}
+                </div>
+
+                {/* Contenedor */}
+                <div>
+                    <label htmlFor="contenedorId" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Contenedor
+                    </label>
+                    <select
+                        id="contenedorId"
+                        value={formData.contenedorId || ''}
+                        onChange={(e) => handleInputChange('contenedorId', e.target.value ? parseInt(e.target.value) : undefined)}
+                        className={`w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors ${
+                            errors.contenedorId && touched.contenedorId
+                                ? 'border-red-500 dark:border-red-400'
+                                : 'border-gray-300 dark:border-gray-600'
+                        }`}
+                        disabled={isLoading || isLoadingContenedores}
+                    >
+                        <option value="">Seleccione un contenedor...</option>
+                        {Array.isArray(contenedores) && contenedores.map((contenedor) => (
+                            <option key={contenedor.id} value={contenedor.id}>
+                                {contenedor.codigo} {contenedor.naviera ? `- ${contenedor.naviera}` : ''}
+                            </option>
+                        ))}
+                    </select>
+                    {errors.contenedorId && touched.contenedorId && (
+                        <p className="mt-1 text-sm text-red-600 dark:text-red-400">
+                            {errors.contenedorId}
+                        </p>
+                    )}
+                </div>
+
+                {/* Proveedor - Mostrar siempre, pero resaltar cuando es obligatorio */}
+                <div>
+                    <label htmlFor="proveedorId" className={`block text-sm font-medium mb-2 ${
+                        isPagoProveedor 
+                            ? 'text-orange-700 dark:text-orange-300' 
+                            : 'text-gray-700 dark:text-gray-300'
+                    }`}>
+                        Proveedor
+                        {isPagoProveedor && <span className="text-red-500 ml-1">*</span>}
+                        {isPagoProveedor && (
+                            <span className="text-xs text-orange-600 dark:text-orange-400 block">
+                                Obligatorio para pagos a proveedor
+                            </span>
+                        )}
+                    </label>
+                    <select
+                        id="proveedorId"
+                        value={formData.proveedorId || ''}
+                        onChange={(e) => handleInputChange('proveedorId', e.target.value ? parseInt(e.target.value) : undefined)}
+                        className={`w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors ${
+                            proveedorFieldClasses
+                        }`}
+                        disabled={isLoading}
+                    >
+                        <option value="">
+                            {isPagoProveedor ? 'Seleccione un proveedor (Obligatorio)...' : 'Seleccione un proveedor...'}
+                        </option>
+                        {Array.isArray(proveedores) && proveedores.map((proveedor: any) => (
+                            <option key={proveedor.id} value={proveedor.id}>
+                                {proveedor.nombre} {proveedor.codigo ? `(${proveedor.codigo})` : ''}
+                            </option>
+                        ))}
+                    </select>
+                    {errors.proveedorId && touched.proveedorId && (
+                        <p className="mt-1 text-sm text-red-600 dark:text-red-400">
+                            {errors.proveedorId}
+                        </p>
+                    )}
+                </div>
+
+                {/* Botones */}
+                <div className="flex justify-end space-x-3 pt-6 border-t border-gray-200 dark:border-gray-700">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        onClick={onCancel}
+                        disabled={isLoading}
+                    >
+                        Cancelar
+                    </Button>
+                    <Button
+                        type="submit"
+                        variant="primary"
+                        disabled={isLoading || isLoadingCatalogos}
+                    >
+                        {isLoading ? (
+                            <>
+                                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
+                                {mode === 'create' ? 'Creando...' : 'Actualizando...'}
+                            </>
+                        ) : (
+                            buttonText
+                        )}
+                    </Button>
+                </div>
+            </form>
+        </div>
+    );
+}, (prevProps, nextProps) => {
+    // ⚡ Optimización: Solo re-renderizar si cambian los props esenciales
+    return (
+        prevProps.isLoading === nextProps.isLoading &&
+        prevProps.mode === nextProps.mode &&
+        JSON.stringify(prevProps.initialData) === JSON.stringify(nextProps.initialData) &&
+        prevProps.onSubmit === nextProps.onSubmit &&
+        prevProps.onCancel === nextProps.onCancel
+    );
+});

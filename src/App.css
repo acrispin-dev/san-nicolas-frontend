@@ -1,0 +1,28 @@
+#root {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 1rem;
+  text-align: center;
+}
+
+.logo {
+  height: 4rem;
+  padding: 1rem;
+  transition: transform 0.3s ease, filter 0.3s ease;
+}
+
+.logo:hover {
+  transform: scale(1.1);
+  filter: drop-shadow(0 0 1rem rgba(59, 130, 246, 0.5));
+}
+
+.card {
+  padding: 1.5rem;
+  border-radius: 12px;
+  box-shadow: var(--shadow-soft);
+  background: white;
+}
+
+.card:hover {
+  box-shadow: var(--shadow-medium);
+}
